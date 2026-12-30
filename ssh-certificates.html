@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH certificates</title>
+<meta name="claude:search" content="An animated explainer of the SSH certificate workflow, with an SSH protocol basics section on packets and message types: certificate authorities, host and user certificates, signing, trust and the checks each side makes at login. It steps through the flow between a CA, a server and a client, showing the files and SSH protocol messages sent at each step, decodes a real certificate byte by byte, and ends with a reproducible lab of three libvirt VMs (a dedicated CA VM, a server and a client). Like an interactive protocol diagram with a hex inspector.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--pk:#ff2e7e;
+ --card:light-dark(#ffffff,#0b3343);--line:light-dark(#a9d3e0,#1d5064);--mute:light-dark(#38596a,#9fc6d3);
+ --code:#04161e;--codeink:#d7eef5;--soft:light-dark(#c9e7f0,#0f3d4f);
+ --f0:light-dark(#dff1f7,#06222e);--f1:light-dark(#1a6680,#5fb2cc);--f2:light-dark(#4f9fb8,#2f7d97);--f3:light-dark(#9fd0df,#174e62);
+ --t0:light-dark(#06222e,#dff1f7);--t1:#fff;--t2:light-dark(#fff,#fff);--t3:light-dark(#06222e,#dff1f7)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:12px}h3{font-size:20px;line-height:1.2;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:inherit}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+code{font-size:.9em;overflow-wrap:anywhere;background:var(--soft);padding:1px 5px;border-radius:4px}
+pre{overflow-x:auto;margin:0;background:var(--code);color:var(--codeink);padding:14px 16px;border-radius:10px;font-size:13.5px;line-height:1.5}
+pre code{background:none;padding:0;font-size:inherit;overflow-wrap:normal}
+.scroll{overflow-x:auto}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:18px;color:var(--mute);max-width:62ch}
+button{font:600 15px Inter,sans-serif;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible,a:focus-visible{outline:3px solid var(--pk);outline-offset:2px}
+.pkb{background:var(--pk);color:#fff;border-color:var(--pk)}
+.pkb:hover{border-color:var(--ink)}
+.hl{color:var(--pk);font-weight:600}
+
+/* nav */
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-block:1.5px solid var(--line);background:var(--bg);white-space:nowrap}
+nav a{flex:none;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:600;font-size:15px}
+nav a:hover{background:var(--soft)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+
+/* hero + stage */
+header.band{padding-bottom:20px}
+header p.lead{margin-top:12px}
+.flow{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){.flow{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 112px minmax(0,1fr);grid-template-areas:"pc pc pc" "srv wire cli";gap:56px 0;padding:8px 0}
+@media(max-width:560px){.stage{grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr);gap:44px 0}}
+.actor{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px 14px;position:relative;transition:border-color .3s,box-shadow .3s;z-index:1}
+.actor.on{border-color:var(--ink);box-shadow:0 10px 0 -4px var(--soft)}
+#a-pc{grid-area:pc;justify-self:center;width:min(100%,380px)}
+#a-srv{grid-area:srv}#a-cli{grid-area:cli}
+.actor h3{display:flex;gap:8px;align-items:center;font-size:18px}
+.actor .sub{font-size:13px;color:var(--mute);margin-bottom:8px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--ink);flex:none}
+#a-pc .dot{background:var(--pk)}
+.inv{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.inv li{font:13px/1.35 "JetBrains Mono",monospace;padding:4px 8px;border-radius:6px;background:var(--soft);overflow-wrap:anywhere;display:flex;gap:6px;align-items:baseline}
+.inv li::before{content:"";width:8px;height:8px;border-radius:2px;flex:none;border:1.5px solid currentColor;transform:translateY(-1px)}
+.inv li.priv::before{background:var(--pk);border-color:var(--pk);border-radius:50%}
+.inv li.cert{background:var(--pk);color:#fff}
+.inv li.new{animation:pop .8s ease}
+.inv .empty{background:none;color:var(--mute);padding-left:0}.inv .empty::before{display:none}
+@keyframes pop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.06)}100%{transform:none;opacity:1}}
+.wire{grid-area:wire;align-self:center;height:0;border-top:3px dashed var(--line);position:relative}
+.wire span{position:absolute;top:8px;left:50%;transform:translateX(-50%);font:12px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+@media(max-width:560px){.wire span{display:none}}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin-top:12px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px;border:1.5px solid currentColor;border-radius:2px}
+.legend i.p{background:var(--pk);border-color:var(--pk);border-radius:50%}.legend i.c{background:var(--pk);border-color:var(--pk)}
+svg.trail{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;overflow:visible}
+svg.trail line{stroke:var(--ink);stroke-width:2.5;stroke-dasharray:6 6}
+svg.trail line.cert{stroke:var(--pk)}
+.tok{position:absolute;left:0;top:0;z-index:3;font:600 13px "JetBrains Mono",monospace;padding:6px 10px;border-radius:999px;background:var(--card);color:var(--ink);border:2px solid var(--ink);white-space:nowrap;pointer-events:none;box-shadow:0 6px 16px -6px #06222e66}
+.tok.cert{background:var(--pk);border-color:var(--pk);color:#fff}
+.tok.net{background:var(--ink);color:var(--bg)}
+
+.cap{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:18px}
+.cap .n{font:600 14px Inter;color:var(--pk)}
+.cap h3{font-size:24px;margin:4px 0 10px}
+.cap .where{font-size:13px;color:var(--mute);margin:10px 0 6px}
+.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin:4px 0 14px}
+.tabs button{border:0;border-radius:8px 8px 0 0;background:none;margin-bottom:-2px;border-bottom:3px solid transparent;padding:0 14px;position:relative}
+.tabs button[aria-selected=true]{border-bottom-color:var(--pk);color:var(--pk)}
+.tabs button.live::after{content:"";position:absolute;top:8px;right:3px;width:8px;height:8px;border-radius:50%;background:var(--pk);animation:blink 1s ease infinite}
+@keyframes blink{50%{opacity:.25}}
+.bl{display:inline-block;margin-top:10px;font-size:14px;font-weight:600;color:var(--pk)}
+.pkt{display:flex;gap:3px;margin-top:10px;border-radius:10px;overflow:hidden}
+.pkt div{flex-basis:0;min-width:0;padding:10px;background:var(--soft);font-size:13px;line-height:1.3}
+.pkt b{display:block;font-size:14px}.pkt span{color:var(--mute)}
+.pkt .pay{background:var(--ink);color:var(--bg)}.pkt .pay span{color:inherit;opacity:.8}
+.pkt .mac{background:var(--pk);color:#fff}.pkt .mac span{color:#fff;opacity:.9}
+@media(max-width:600px){.pkt{flex-direction:column}.pkt div{flex-basis:auto}}
+.note{font-size:15px;color:var(--mute);margin-top:10px}
+.layers{display:grid;gap:10px;margin-top:10px}
+.layer{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:14px;align-items:center;padding:14px 16px;border-radius:12px;background:var(--soft)}
+.layer:nth-child(2){background:light-dark(#b5dcea,#14485c)}.layer:nth-child(3){background:light-dark(#98cee0,#1a5870)}
+.layer h4{margin:0;font:700 17px "Space Grotesk",sans-serif}.layer p{margin:2px 0 0;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips span{font:12.5px "JetBrains Mono",monospace;background:var(--card);padding:4px 8px;border-radius:6px}
+@media(max-width:700px){.layer{grid-template-columns:minmax(0,1fr)}}
+.gl{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 24px;margin:10px 0 0}
+.gl div{border-top:1.5px solid var(--line);padding-top:10px}
+.gl dt{font-weight:600}.gl dd{margin:2px 0 0;font-size:15px;color:var(--mute)}
+td.t{font:600 14px "JetBrains Mono",monospace;white-space:nowrap}
+#msgrows td:nth-child(2) code{white-space:nowrap;overflow-wrap:normal}
+.mt{font-size:13px;color:var(--mute);margin:0 0 8px}.mt span{font-weight:400;color:var(--mute);font-size:13px}
+.msgs{display:grid;gap:8px;margin-top:6px}
+.msg{border:1.5px solid var(--line);border-radius:10px;transition:border-color .3s}
+.msg.live{border-color:var(--pk);box-shadow:0 0 0 1.5px var(--pk)}
+.msg .mh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;padding:8px 12px;font:600 13px Inter;background:var(--soft)}
+.msg .mh>span{font-weight:400;color:var(--mute)}
+.msg .mh{border-radius:8px 8px 0 0}
+.mn{font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.tip{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;border:1.5px solid var(--mute);color:var(--mute);font:700 10px/1 Inter;cursor:help;position:relative;flex:none}
+.tip:hover,.tip:focus{border-color:var(--pk);color:var(--pk);outline:none}
+.tip .tt{display:none;position:absolute;left:-8px;top:21px;z-index:10;width:min(320px,72vw);background:var(--ink);color:var(--bg);font:400 12.5px/1.45 Inter;padding:9px 11px;border-radius:8px;border:1.5px solid var(--pk);box-shadow:0 8px 20px -8px #06222e88;cursor:auto}
+.tip .tt b{display:block;font:600 12px "JetBrains Mono",monospace;margin-top:6px}.tip .tt b:first-child{margin-top:0}
+.tip:hover .tt,.tip:focus .tt,.tip:focus-within .tt{display:block}
+.msg pre{border-radius:0 0 8px 8px;font-size:12.5px;padding:10px 12px;white-space:pre}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ctl{display:flex;gap:6px}
+.ic{width:44px;padding:0;display:grid;place-items:center}
+.ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.pkb svg{stroke:#fff}
+.checks{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}
+.checks li{display:flex;gap:10px;align-items:flex-start;font-size:15px;opacity:0;animation:tick .4s ease forwards}
+.checks li::before{content:"\2713";flex:none;width:22px;height:22px;border-radius:50%;background:var(--pk);color:#fff;font-weight:700;display:grid;place-items:center;font-size:13px}
+@keyframes tick{to{opacity:1}}
+ol.steps{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+ol.steps button{min-height:40px;padding:0 12px;font-size:14px}
+ol.steps button[aria-current=step]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+/* anatomy */
+.dark{background:var(--ink);color:var(--bg)}
+.dark .lead{color:light-dark(#a9cddb,#38596a)}
+.dark code{background:light-dark(#0f3d4f,#c9e7f0)}
+.bar{display:flex;height:58px;border-radius:10px;overflow:hidden;margin:20px 0 6px;gap:2px;background:var(--bg)}
+.bar button{border:0;border-radius:0;min-height:0;height:100%;padding:0;flex-basis:0;min-width:8px;font:600 11px Inter;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.bar .c0{background:var(--f0);color:var(--t0)}.bar .c1{background:var(--f1);color:var(--t1)}.bar .c2{background:var(--f2);color:var(--t2)}.bar .c3{background:var(--f3);color:var(--t3)}
+.bar button.sel{background:var(--pk);color:#fff}
+.bar button:focus-visible{outline-offset:-3px;outline-color:#fff}
+.scale{display:flex;justify-content:space-between;font:12px "JetBrains Mono",monospace;opacity:.75}
+.anat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:22px}
+@media(max-width:860px){.anat{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--bg);color:var(--ink);border-radius:14px;padding:18px}
+.panel .meta{font:13px "JetBrains Mono",monospace;color:var(--mute);margin-bottom:8px}
+.panel .val{font:600 15px "JetBrains Mono",monospace;overflow-wrap:anywhere;margin:8px 0 10px;color:var(--pk)}
+.panel .hex{font:12.5px/1.6 "JetBrains Mono",monospace;overflow-wrap:anywhere;background:var(--soft);padding:8px 10px;border-radius:8px;margin-bottom:12px}
+.dump{font-size:12.5px;line-height:1.7}
+.dump span{border-radius:3px;padding:0 1px;cursor:pointer}
+.dump span.on{background:var(--pk);color:#fff}
+.dump .off{color:#6f97a6}
+.lview{display:grid;gap:2px}
+.lview button{all:unset;display:block;font:13px/1.5 "JetBrains Mono",monospace;white-space:pre;padding:2px 10px;border-radius:6px;cursor:pointer;min-height:24px}
+.lview button:hover{background:#ffffff14}
+.lview button.on{background:var(--pk);color:#fff}
+.lview button:focus-visible{outline:2px solid var(--pk)}
+.filetext{font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* checks section */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+.box{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:18px}
+.ck{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:10px}
+.ck li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px}
+.ck b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);font:600 14px Inter}
+.ck span{font-size:15px}.ck em{font-style:normal;color:var(--mute);display:block;font-size:14px}
+.vs{display:grid;gap:10px;margin-top:22px}
+.vs div{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1.5px solid var(--line);font-size:15px}
+.vs div:first-child{border-top:0;font-weight:600;font-size:14px;color:var(--mute)}
+@media(max-width:600px){.vs div{grid-template-columns:minmax(0,1fr)}.vs div:first-child{display:none}.vs div>*:nth-child(2)::before{content:"Plain keys: ";font-weight:600}.vs div>*:nth-child(3)::before{content:"Certificates: ";font-weight:600;color:var(--pk)}}
+
+/* lab */
+.topo{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:18px 0 26px}
+.topo .node{flex:1 1 200px;background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:14px}
+.topo .node.pc{border-color:var(--pk)}
+.topo .arrow{flex:0 1 150px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8px;font:12.5px "JetBrains Mono",monospace;color:var(--mute);text-align:center}
+.topo .arrow::after{content:"";display:block;width:100%;min-width:60px;height:0;border-top:3px solid var(--ink);margin-top:6px;mask:linear-gradient(90deg,#000 0 92%,transparent 0)}
+.topo .node .mono{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+@media(max-width:700px){.topo{flex-direction:column}.topo .arrow{flex:none}.topo .arrow::after{width:0;min-width:0;height:24px;border-top:0;border-left:3px solid var(--ink);mask:none}}
+.lab{display:grid;gap:30px;margin-top:10px}
+.st{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:20px;align-items:start}
+@media(max-width:860px){.st{grid-template-columns:minmax(0,1fr)}}
+.st .k{font:600 14px Inter;color:var(--pk);margin-bottom:4px}
+.st pre+pre,.st .cb+.cb{margin-top:10px}
+.cb{position:relative}
+.cb .cp{position:absolute;top:6px;right:6px;min-height:34px;padding:0 10px;font-size:13px;background:#0f3d4f;color:#d7eef5;border-color:#1d5064}
+.out{background:light-dark(#f4fbfd,#031219);color:var(--ink);border:1.5px solid var(--line)}
+.out .p{color:var(--pk);font-weight:600}
+.fail{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:12px}
+.fail .box h3{font-size:18px}
+.fail pre{font-size:12.5px;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1.5px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute)}
+td:first-child{white-space:nowrap}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.checks li{opacity:1}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+ <h1>SSH certificates</h1>
+ <p class="lead">A certificate authority (CA) signs a host's or user's public key. After that, servers trust any key the CA signed, so there are no <code>authorized_keys</code> files to copy around. Clients trust any host the CA signed, so there's no "are you sure you want to continue connecting?" prompt either. Below, the whole flow runs between three VMs on one network: a dedicated CA VM, <code>ca</code>, and two more, <code>ssh-server</code> and <code>ssh-client</code>. The CA's private keys live on the <code>ca</code> VM alone — never on your workstation and never inside a server or client — so compromising a server never exposes the CA. Same names, files and commands as the lab at the end.</p>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#flow">The flow</a><a href="#basics">SSH basics</a><a href="#anatomy">Inside a certificate</a><a href="#checks">Who checks what</a><a href="#lab">End-to-end lab</a><a href="#flags">ssh-keygen flags</a><a href="openbao.html" style="color:var(--pk)">Part 2: OpenBao →</a>
+</nav>
+
+<section class="band" id="flow"><div class="wrap">
+ <div class="flow">
+  <div>
+   <div class="stage" id="stage">
+    <svg class="trail" aria-hidden="true"><line id="trail" x1="0" y1="0" x2="0" y2="0"/></svg>
+    <div class="actor" id="a-pc"><h3><span class="dot"></span>ca: the CA VM</h3><div class="sub mono">VM 192.168.123.10 · ~/ca/</div><ul class="inv" id="i-pc"></ul></div>
+    <div class="actor" id="a-srv"><h3><span class="dot"></span>ssh-server</h3><div class="sub mono">VM 192.168.123.11 · /etc/ssh/</div><ul class="inv" id="i-srv"></ul></div>
+    <div class="wire" aria-hidden="true"><span>labnet · :22</span></div>
+    <div class="actor" id="a-cli"><h3><span class="dot"></span>ssh-client</h3><div class="sub mono">VM 192.168.123.12 · ~/.ssh/</div><ul class="inv" id="i-cli"></ul></div>
+    <div class="tok" id="tok" hidden></div>
+   </div>
+   <div class="legend"><span><i class="p"></i>private key, never leaves its machine</span><span><i></i>public file, safe to copy</span><span><i class="c"></i>certificate</span></div>
+  </div>
+  <div class="cap" aria-live="polite">
+   <div class="top"><div class="n" id="c-n"></div>
+    <div class="ctl">
+     <button id="prev" class="ic" aria-label="Previous step" title="Previous step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
+     <button id="play" class="ic pkb" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-i" d="M8 5v14M16 5v14"/></svg></button>
+     <button id="next" class="ic" aria-label="Next step" title="Next step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div></div>
+   <h3 id="c-t"></h3>
+   <div class="tabs" role="tablist" aria-label="Step details">
+    <button role="tab" id="t-q" data-t="q" aria-controls="p-q">Request</button>
+    <button role="tab" id="t-r" data-t="r" aria-controls="p-r">Response</button>
+    <button role="tab" id="t-e" data-t="e" aria-controls="p-e">Explanation</button>
+   </div>
+   <div role="tabpanel" id="p-q" aria-labelledby="t-q" hidden><div class="mt" id="q-note"></div><div class="msgs" id="q-m"></div><a class="bl" href="#basics">What do these message names mean?</a></div>
+   <div role="tabpanel" id="p-r" aria-labelledby="t-r" hidden><div class="mt" id="r-note"></div><div class="msgs" id="r-m"></div><a class="bl" href="#basics">What do these message names mean?</a></div>
+   <div role="tabpanel" id="p-e" aria-labelledby="t-e">
+    <div id="c-p"></div>
+    <ul class="checks" id="c-ck"></ul>
+    <div class="where" id="c-w"></div>
+    <pre id="c-cmd"><code></code></pre>
+   </div>
+  </div>
+ </div>
+ <ol class="steps" id="steps" aria-label="Steps"></ol>
+</div></section>
+
+<section class="band" id="basics" style="background:var(--card)"><div class="wrap">
+ <h2>SSH basics: one connection, three layers, numbered messages</h2>
+ <p class="lead">An SSH connection is a stream of small packets. The first byte of each packet's payload is a number saying what kind of message it is. <code>SSH_MSG_KEXINIT</code> is simply the name of message number 20. The numbers are grouped by layer, and each layer runs on top of the one before it.</p>
+
+ <h3 style="margin-top:24px">What one packet looks like</h3>
+ <div class="pkt" aria-label="Packet layout">
+  <div style="flex-grow:4"><b>packet length</b><span>4 bytes</span></div>
+  <div style="flex-grow:3"><b>padding length</b><span>1 byte</span></div>
+  <div class="pay" style="flex-grow:14"><b>payload</b><span>byte 1 = message type (e.g. 20), then that message's fields</span></div>
+  <div style="flex-grow:5"><b>random padding</b><span>4+ bytes</span></div>
+  <div class="mac" style="flex-grow:4"><b>auth tag</b><span>16 bytes</span></div>
+ </div>
+ <p class="note">Before NEWKEYS (type 21), packets travel in plain text and have no tag. After it, everything except the tag is encrypted with chacha20-poly1305, and the tag proves nobody changed the packet. Fields inside a payload use the same encoding as the certificate below: a 4-byte length followed by data.</p>
+
+ <h3 style="margin-top:28px">The three layers, in the order they happen</h3>
+ <div class="layers" id="layers"></div>
+
+ <h3 style="margin-top:28px">Every message this lab's login used</h3>
+ <div class="scroll">
+ <table class="stack">
+  <thead><tr><th>Type</th><th>Name</th><th>What it means</th><th>Step</th></tr></thead>
+  <tbody id="msgrows"></tbody>
+ </table>
+ </div>
+
+ <h3 style="margin-top:28px">Words used on this page</h3>
+ <dl class="gl" id="gloss"></dl>
+</div></section>
+
+<section class="band dark" id="anatomy"><div class="wrap">
+ <h2>A certificate is your public key plus signed facts about it</h2>
+ <p class="lead">This is an example user certificate, <code>~/.ssh/id_ed25519-cert.pub</code> on ssh-client: 393 bytes, decoded live in this page. Each field is a 4-byte length followed by its data, or a fixed-size number. The CA signed every byte before the last field. Click a field, a hex byte or an <code>ssh-keygen -L</code> line to look at it.</p>
+ <div class="bar" id="bar" role="group" aria-label="Certificate fields by size"></div>
+ <div class="scale"><span>byte 0</span><span id="total"></span></div>
+ <div class="anat">
+  <div class="panel" aria-live="polite">
+   <div class="meta" id="f-meta"></div>
+   <h3 id="f-name"></h3>
+   <div class="val" id="f-val"></div>
+   <div class="hex" id="f-hex"></div>
+   <p id="f-m"></p>
+  </div>
+  <div>
+   <div class="k" style="font-weight:600;margin-bottom:6px">ssh-keygen -L -f id_ed25519-cert.pub</div>
+   <pre class="lview" id="lview"></pre>
+  </div>
+ </div>
+ <div class="anat">
+  <div>
+   <div style="font-weight:600;margin-bottom:6px">Hex dump, current field highlighted</div>
+   <pre class="dump" id="dump"></pre>
+  </div>
+  <div>
+   <div style="font-weight:600;margin-bottom:6px">The file on disk: type, base64 of those bytes, comment</div>
+   <pre class="filetext" id="ftext"></pre>
+  </div>
+ </div>
+</div></section>
+
+<section class="band" id="checks"><div class="wrap">
+ <h2>Each side checks the other's certificate before trusting it</h2>
+ <p class="lead">Both checks happen during the handshake, before a shell opens. If any one of them fails, the result is the same: <code>Permission denied (publickey)</code> or a host-key error. The real reason only appears in the server log, or with <code>ssh -v</code>.</p>
+ <div class="two">
+  <div class="box"><h3>Client checks the host certificate</h3><p style="color:var(--mute);font-size:14px">ssh on ssh-client, using the <code>@cert-authority</code> line in <code>known_hosts</code></p><ul class="ck" id="ck-c"></ul></div>
+  <div class="box"><h3>Server checks the user certificate</h3><p style="color:var(--mute);font-size:14px">sshd on ssh-server, using <code>TrustedUserCAKeys</code> and <code>AuthorizedPrincipalsFile</code></p><ul class="ck" id="ck-s"></ul></div>
+ </div>
+ <div class="vs" id="vs"></div>
+</div></section>
+
+<section class="band" id="lab" style="background:var(--card)"><div class="wrap">
+ <h2>End to end: three VMs on one network</h2>
+ <p class="lead">The lab is three libvirt VMs built by <code>vms-kcli</code> (<code>./init.sh</code>): the CA VM <code>ca</code>, plus <code>ssh-server</code> and <code>ssh-client</code>, all on one NAT network, <code>labnet</code> (192.168.123.0/24). They reach each other directly by name, so the client dials <code>ssh-server</code> on port 22 and that name is a principal in the host certificate. The commands and outputs below illustrate that flow; the certificate bytes and hashes are a representative example.</p>
+ <div class="topo">
+  <div class="node"><h3>ssh-client</h3><div class="mono">VM 192.168.123.12 · user agent<br>~/.ssh/id_ed25519 + -cert.pub<br>known_hosts: @cert-authority</div></div>
+  <div class="arrow">scp pub → ca<br>cert ← ca</div>
+  <div class="node pc"><h3>ca · CA VM</h3><div class="mono">192.168.123.10<br>~/ca/host_ca, user_ca (private, stay here)<br>signs public keys, scp over labnet</div></div>
+  <div class="arrow">scp pub → ca<br>cert ← ca</div>
+  <div class="node"><h3>ssh-server</h3><div class="mono">VM 192.168.123.11 · sshd 10.0p2<br>user alice, no password<br>/etc/ssh/*-cert.pub, user_ca.pub</div></div>
+ </div>
+ <p class="note">At login, ssh-client connects straight to ssh-server (<code>ssh ssh-server</code>, port 22) over labnet — the CA is not in the path. It only signs keys beforehand.</p>
+
+ <div class="lab" id="labsteps"></div>
+
+ <h3 style="margin-top:36px;font-size:24px">Four ways access fails, and what each one looks like</h3>
+ <p>All four were triggered against the running lab. The client only ever sees <code>Permission denied</code>. The server log names the cause.</p>
+ <div class="fail" id="fails"></div>
+
+ <h3 style="margin-top:36px;font-size:24px">On another machine</h3>
+ <div class="st" style="margin-top:10px">
+  <div><p>Copy the <code>vms-kcli</code> folder. <code>./init.sh</code> rebuilds the three VMs (<code>ca</code>, <code>ssh-server</code>, <code>ssh-client</code>) with the fixed IPs from <code>lab.yml</code>. To keep the same CAs, so existing certs stay trusted, also copy <code>~/ca/</code> off the <code>ca</code> VM and keep it private; otherwise generate new ones on <code>ca</code>. Needs libvirt + kcli; see the folder's README.</p></div>
+  <div class="cb"><pre class="cmd"><code>cd vms-kcli
+./init.sh                     # create ca + ssh-server + ssh-client on labnet
+sudo ufw allow in on labnet   # let the lab bridge through the firewall
+kcli ssh ca                   # shell on the CA VM to run the signing steps
+kcli delete plan lab          # remove all three VMs</code></pre></div>
+ </div>
+</div></section>
+
+<section class="band" id="flags"><div class="wrap">
+ <h2>The ssh-keygen flags that matter</h2>
+ <div class="scroll">
+ <table class="stack">
+  <thead><tr><th>Flag</th><th>Meaning</th><th>In this lab</th></tr></thead>
+  <tbody id="flagrows"></tbody>
+ </table>
+ </div>
+</div></section>
+
+<footer class="band"><div class="wrap">Files: <code>vms-kcli/lab.yml</code>, <code>vms-kcli/init.sh</code>. The certificate format is OpenSSH's PROTOCOL.certkeys. The certificate bytes and hashes shown are a representative example.</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MT=[
+ ['—','Version banner','Not a packet: one text line each side sends first, naming the protocol (SSH-2.0) and the software.','8'],
+ ['20','SSH_MSG_KEXINIT','"Here is everything I support." Both sides send lists of key-exchange methods, host-key types and ciphers, and the first entry on the client\'s list that the server also supports wins.','8'],
+ ['30','SSH_MSG_KEX_ECDH_INIT','The client\'s half of the key exchange: a one-time public value, thrown away after this connection.','8'],
+ ['31','SSH_MSG_KEX_ECDH_REPLY','The server\'s half, plus its host key (here a host certificate) and a signature proving it owns that key.','8'],
+ ['21','SSH_MSG_NEWKEYS','"Switching to the new keys now." Every packet after it is encrypted.','8'],
+ ['7','SSH_MSG_EXT_INFO','Extra facts, such as which signature types the server accepts (server-sig-algs).','8'],
+ ['5','SSH_MSG_SERVICE_REQUEST','"I want to start user authentication" (service ssh-userauth).','10'],
+ ['6','SSH_MSG_SERVICE_ACCEPT','"Go ahead."','10'],
+ ['50','SSH_MSG_USERAUTH_REQUEST','"Log me in as alice using this method": none, password or publickey. With publickey it comes twice, first as a question without a signature, then signed.','10, 12'],
+ ['51','SSH_MSG_USERAUTH_FAILURE','"Not yet. These methods may continue." Here the only one is publickey.','10'],
+ ['60','SSH_MSG_USERAUTH_PK_OK','"I would accept that key. Now sign to prove you hold it."','10'],
+ ['52','SSH_MSG_USERAUTH_SUCCESS','"You are logged in."','12'],
+ ['90','SSH_MSG_CHANNEL_OPEN','Open a channel. A "session" channel carries one shell or command.','12'],
+ ['91','SSH_MSG_CHANNEL_OPEN_CONFIRMATION','"Channel open."','12'],
+ ['98','SSH_MSG_CHANNEL_REQUEST','Ask for something on a channel: exec a command, a pty, an env var. The server also uses it to send the exit status back.','12'],
+ ['99','SSH_MSG_CHANNEL_SUCCESS','"Request done", for example the exec was started.','12'],
+ ['94','SSH_MSG_CHANNEL_DATA','The actual bytes: what you type and what the command prints.','12'],
+ ['96, 97','SSH_MSG_CHANNEL_EOF, CLOSE','"No more data", then "channel closed".','12'],
+ ['1','SSH_MSG_DISCONNECT','Goodbye: the client ends the connection.','12']
+];
+const OTHER={'File copy (scp)':'scp copies a file between two VMs over SSH. The transfer rides on SSH, but it is separate from the login the rest of the page traces.','Signing request':'ssh-keygen -s on the ca VM: the CA private key signs the public key and writes a -cert.pub file.','Command':'Runs on the ca VM. Nothing goes over the network.','Files created':'What the command left on disk.','State on ssh-server':'What the VM holds after the copy.','State on ssh-client':'What the VM holds after the copy.','Inputs the client compares':'Local check: no packet is sent.','Inputs sshd compares':'Local check: no packet is sent.','Result':'The outcome, as the tools print it.'};
+const tipFor=m=>{const names=[...new Set((m.h+'\n'+m.b).match(/SSH_MSG_[A-Z_]+/g)||[])];const out=[];
+ if(/banner/i.test(m.h))out.push(['Version banner',MT[0][2]]);
+ for(const n of names){const r=MT.find(x=>x[1]===n);if(r)out.push([`${n} (${r[0]})`,r[2]])}
+ if(!out.length&&OTHER[m.h])out.push([m.h,OTHER[m.h]]);
+ return out.length?`<span class="tip" tabindex="0" aria-label="What this means">i<span class="tt" role="tooltip">${out.map(([n,t])=>`<b>${esc(n)}</b>${esc(t)}`).join('')}</span></span>`:''};
+
+/* ---------------- flow ---------------- */
+const INV={
+ pc:[[1,'host_ca','priv'],[1,'host_ca.pub'],[1,'user_ca','priv'],[1,'user_ca.pub'],[13,'revoked_keys (KRL)']],
+ srv:[[0,'ssh_host_ed25519_key','priv'],[0,'ssh_host_ed25519_key.pub'],[3,'ssh_host_ed25519_key-cert.pub','cert'],[4,'user_ca.pub'],[4,'auth_principals/alice'],[4,'sshd_config.d/10-certs.conf']],
+ cli:[[5,'id_ed25519','priv'],[5,'id_ed25519.pub'],[6,'id_ed25519-cert.pub','cert'],[7,'known_hosts: @cert-authority'],[7,'config: Host server']]
+};
+const S=[
+ {t:'Make two certificate authorities',act:['pc'],w:'the ca VM',
+  p:'<p>A CA is just an ordinary SSH key pair whose job is signing. Use one for hosts and one for users, so that leaking one doesn\'t compromise the other. The private halves stay on the ca VM and never leave it — not to a server, a client, or your workstation.</p>',
+  cmd:'ssh-keygen -t ed25519 -N "" -C host_ca@ca -f ca/host_ca\nssh-keygen -t ed25519 -N "" -C user_ca@ca -f ca/user_ca'},
+ {t:'Server hands over its host public key',act:['srv','pc'],w:'the ca VM',hops:[['srv','pc','ssh_host_ed25519_key.pub','pub']],
+  p:'<p>Installing sshd gave ssh-server a host key pair. Only the <span class="hl">.pub</span> half travels to the CA. Copying a public key is safe.</p>',
+  cmd:'scp ssh-server:/etc/ssh/ssh_host_ed25519_key.pub ./'},
+ {t:'Host CA signs it: a host certificate',act:['pc','srv'],w:'the ca VM',hops:[['pc','srv','…-cert.pub (host)','cert']],
+  p:'<p><code>-h</code> makes it a <b>host</b> certificate. The principals are the names clients will dial. This server is reached as <code>ssh-server</code>, so that name has to be in the list.</p>',
+  cmd:'ssh-keygen -s ca/host_ca -h -I ssh-server \\\n  -n ssh-server,192.168.123.11,localhost \\\n  -V +52w ssh_host_ed25519_key.pub\nscp ssh_host_ed25519_key-cert.pub ssh-server:/tmp/'},
+ {t:'Server learns to trust the user CA',act:['pc','srv'],w:'ssh-server, /etc/ssh/sshd_config.d/10-certs.conf',hops:[['pc','srv','user_ca.pub','pub']],
+  p:'<p>One line replaces every <code>authorized_keys</code> file: any key signed by <code>user_ca</code> is acceptable. The principals file says which cert names may log in as which account. Here, <code>alice</code> may log in as alice.</p>',
+  cmd:'HostCertificate          /etc/ssh/ssh_host_ed25519_key-cert.pub\nTrustedUserCAKeys        /etc/ssh/user_ca.pub\nAuthorizedPrincipalsFile /etc/ssh/auth_principals/%u\nRevokedKeys              /etc/ssh/revoked_keys\nAuthorizedKeysFile       none'},
+ {t:'Client makes its own key pair',act:['cli','pc'],w:'ssh-client, then the ca VM',hops:[['cli','pc','id_ed25519.pub','pub']],
+  p:'<p>The user\'s private key is created <i>inside</i> ssh-client and stays there. Only <code>id_ed25519.pub</code> is sent to be signed. That\'s the same rule as for the host.</p>',
+  cmd:'ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519\nscp ssh-client:/home/agent/.ssh/id_ed25519.pub ./'},
+ {t:'User CA signs it: a user certificate',act:['pc','cli'],w:'the ca VM',hops:[['pc','cli','id_ed25519-cert.pub','cert']],
+  p:'<p>The cert says: this key belongs to <code>alice@ssh-client</code> (the key ID), may act as principal <code>alice</code>, and is valid for <span class="hl">8 hours</span>. Agent and X11 forwarding are switched off. Its serial number is the signing time.</p>',
+  cmd:'ssh-keygen -s ca/user_ca -I alice@ssh-client -n alice \\\n  -V +8h -O no-x11-forwarding -O no-agent-forwarding \\\n  -z $(date +%s) id_ed25519.pub'},
+ {t:'Client learns to trust the host CA',act:['pc','cli'],w:'ssh-client, ~/.ssh/known_hosts',hops:[['pc','cli','host_ca.pub','pub']],
+  p:'<p>Instead of one known_hosts line per server fingerprint, there\'s one line trusting the CA for a name pattern. Since the port isn\'t 22, the pattern includes it.</p>',
+  cmd:'@cert-authority ssh-server,192.168.123.11 ssh-ed25519 AAAAC3Nz…KljSb host_ca@ca'},
+ {t:'Connect: the server shows its host certificate',act:['cli','srv'],w:'ssh-client',hops:[['cli','srv','hello + key exchange','net'],['srv','cli','host cert + signature','cert']],
+  p:'<p>After the key exchange, the server sends its host certificate. It also signs the session with its host private key, which proves it really owns the key inside the cert.</p>',
+  cmd:'ssh server          # = alice@ssh-server'},
+ {t:'Client verifies the host certificate',act:['cli'],w:'ssh -v on ssh-client',
+  ck:['Signed by a CA in known_hosts (host_ca)','Type is host, not user','Principal ssh-server matches the name dialled','Now is inside 2026-12-27 → 2027-12-26','Not marked @revoked'],
+  p:'<p>No fingerprint prompt appears, even with <code>StrictHostKeyChecking yes</code> and a host it has never seen.</p>',
+  cmd:"Host 'ssh-server' is known and matches\nthe ED25519-CERT host certificate."},
+ {t:'Client offers its user certificate',act:['cli','srv'],w:'ssh -v on ssh-client',hops:[['cli','srv','id_ed25519-cert.pub','cert']],
+  p:'<p>The client offers the certificate, not the bare key. The private key hasn\'t been used yet.</p>',
+  cmd:'Offering public key: /home/agent/.ssh/id_ed25519-cert.pub ED25519-CERT\nServer accepts key: /home/agent/.ssh/id_ed25519-cert.pub ED25519-CERT'},
+ {t:'Server verifies the user certificate',act:['srv'],w:'/var/log/auth.log on ssh-server',
+  ck:['Signed by TrustedUserCAKeys (user_ca)','Type is user, not host','Now is inside the 8-hour window','Principal alice is in auth_principals/alice','Key and serial are not in revoked_keys','No unknown critical options'],
+  p:'<p>The server needs no file about this particular key. Everything it needs is in the cert and the CA line.</p>',
+  cmd:'Accepted certificate ID "alice@ssh-client" (serial 1798407214)\nsigned by ED25519 CA SHA256:0Znibsb5… via /etc/ssh/user_ca.pub'},
+ {t:'Client proves it holds the private key',act:['cli','srv'],w:'ssh-client → ssh-server',hops:[['cli','srv','signature over session ID','net'],['srv','cli','welcome, alice','net']],
+  p:'<p>A certificate is public, so having one proves nothing on its own. The client signs this session\'s unique ID with <code>id_ed25519</code>. The server checks that signature against the public key embedded in the cert.</p>',
+  cmd:'Authenticated to ssh-server (192.168.123.11:22) using "publickey".\nhello from ssh-server as alice'},
+ {t:'Expiry and revocation',act:['pc','srv'],w:'the ca VM',hops:[['pc','srv','revoked_keys','pub']],
+  p:'<p>After 8 hours the cert stops working by itself, and you just sign a new one. To cut access early, put the cert in a key revocation list (KRL) and ship that to servers. Rotating the user CA cuts off every cert it ever signed.</p><p><b>Sessions already open are not affected.</b> sshd checks the cert only at login, so a revoked or expired user stays connected until you end the session yourself, for example with <code>pkill -u alice</code> on the server.</p>',
+  cmd:'ssh-keygen -k -f revoked_keys -s ca/user_ca.pub id_ed25519-cert.pub\nssh-keygen -Q -f revoked_keys id_ed25519-cert.pub\n# id_ed25519-cert.pub (agent@ssh-client): REVOKED'}
+];
+
+const CERTNOTE='key blob         the 393-byte certificate, every field decoded under "Inside a certificate"';
+const HOSTCERT=`ssh_host_ed25519_key-cert.pub, one line:
+ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2gu…
+
+decoded (ssh-keygen -L)
+type             2 = host certificate
+key ID           "ssh-server"
+serial           0
+principals       ssh-server, 192.168.123.11, localhost
+valid            2026-12-27T21:32:00 → 2027-12-26T21:33:30
+extensions       (none)
+signing CA       host_ca  SHA256:OFxM3ir2Os8U2lzbuGFOAiYLZ+SMZ2mJM8/FxZuPqLU`;
+const USERCERT=`~/.ssh/id_ed25519-cert.pub, one line:
+ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2gu… agent@ssh-client
+
+decoded (ssh-keygen -L)
+type             1 = user certificate
+key ID           "alice@ssh-client"
+serial           1798407214
+principals       alice
+valid            2026-12-27T21:32:00 → 2026-12-28T05:33:34
+extensions       permit-port-forwarding, permit-pty, permit-user-rc
+signing CA       user_ca  SHA256:0Znibsb5uiI3NWxfNCSuXsQQSs7HzbF+XHhf6cw7SbI`;
+const HOSTPUB=`ssh_host_ed25519_key.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtDCKUTZITJTNvZpQnyTrvOXQKUl8ZEW4pt5FQ7wxNL root@ssh-server
+
+line format      key type · base64(string "ssh-ed25519" + 32-byte key) · comment
+The private half, ssh_host_ed25519_key, stays in the VM.`;
+const USERPUB=`id_ed25519.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJFA39TYmY8uJ6tgODe8wJd+Ry7jwQmN3JZ9KIWd9Coy agent@ssh-client
+
+The private half, ~/.ssh/id_ed25519, stays in the VM.`;
+const ENC='Packets after NEWKEYS are encrypted on the wire and shown decrypted. Values are from ssh -vvv in the lab.';
+/* per step: q = request (what goes out), r = response (what comes back), n = notes */
+const M=[
+ {qn:'Nothing is sent. ssh-keygen runs on the ca VM only.',q:[{h:'Command',d:'the ca VM',b:`ssh-keygen -t ed25519 -N "" -C host_ca@ca -f ca/host_ca
+ssh-keygen -t ed25519 -N "" -C user_ca@ca -f ca/user_ca`}],
+  rn:'What ssh-keygen leaves in ca/',r:[{h:'Files created',d:'the ca VM',b:`ca/host_ca.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+mkoQNrS+2l9j1h7dyxkQDcZHZtDgOgKEZ/A2KljSb host_ca@ca
+ca/user_ca.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtwVfBeqBN7lsoDrzPxlD9IeOkP5o1iVQ+x7AWfUpuT user_ca@ca
+
+ca/host_ca, ca/user_ca   mode 600, never copied anywhere
+-----BEGIN OPENSSH PRIVATE KEY-----
+…
+-----END OPENSSH PRIVATE KEY-----`}]},
+ {qn:'The server asks to be signed: only its public key goes out.',q:[{h:'File copy (scp)',d:'ssh-server → the ca VM',b:HOSTPUB}],
+  rn:'The answer comes back in step 3, once the host CA has signed the key.',r:[{h:'File copy (scp)',d:'the ca VM → ssh-server',b:HOSTCERT}]},
+ {qn:'Input to the host CA: the public key from step 2.',q:[{h:'Signing request',d:'the ca VM',b:`ssh-keygen -s ca/host_ca -h -I ssh-server
+  -n ssh-server,192.168.123.11,localhost -V +52w
+  ssh_host_ed25519_key.pub
+
+input            ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtDCKUTZITJTNvZpQnyTrvOXQKUl8ZEW4pt5FQ7wxNL`}],
+  rn:'The certificate, copied back into ssh-server.',r:[{h:'File copy (scp)',d:'the ca VM → ssh-server',b:HOSTCERT}]},
+ {qn:'The user CA public key goes to the server.',q:[{h:'File copy (scp)',d:'the ca VM → ssh-server',b:`/etc/ssh/user_ca.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtwVfBeqBN7lsoDrzPxlD9IeOkP5o1iVQ+x7AWfUpuT user_ca@ca`}],
+  rn:'scp returns nothing. This is what ends up on ssh-server.',r:[{h:'State on ssh-server',d:'result',b:`/etc/ssh/user_ca.pub              the line from the request
+/etc/ssh/auth_principals/alice    alice
+/etc/ssh/revoked_keys             empty KRL
+/etc/ssh/sshd_config.d/10-certs.conf
+sshd -t                           no output = config valid, then sshd restarts`}]},
+ {qn:'The client asks to be signed: only its public key goes out.',q:[{h:'File copy (scp)',d:'ssh-client → the ca VM',b:USERPUB}],
+  rn:'The answer comes back in step 6, once the user CA has signed the key.',r:[{h:'File copy (scp)',d:'the ca VM → ssh-client',b:USERCERT}]},
+ {qn:'Input to the user CA: the public key from step 5.',q:[{h:'Signing request',d:'the ca VM',b:`ssh-keygen -s ca/user_ca -I alice@ssh-client -n alice -V +8h
+  -O no-x11-forwarding -O no-agent-forwarding -z 1798407214
+  id_ed25519.pub
+
+input            ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJFA39TYmY8uJ6tgODe8wJd+Ry7jwQmN3JZ9KIWd9Coy`}],
+  rn:'The certificate, copied back next to the private key.',r:[{h:'File copy (scp)',d:'the ca VM → ssh-client',b:USERCERT}]},
+ {qn:'The host CA public key goes to the client.',q:[{h:'File copy (scp)',d:'the ca VM → ssh-client',b:`host_ca.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+mkoQNrS+2l9j1h7dyxkQDcZHZtDgOgKEZ/A2KljSb host_ca@ca`}],
+  rn:'scp returns nothing. This is what ends up on ssh-client.',r:[{h:'State on ssh-client',d:'result',b:`~/.ssh/known_hosts
+@cert-authority ssh-server,192.168.123.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+mkoQNrS+2l9j1h7dyxkQDcZHZtDgOgKEZ/A2KljSb host_ca@ca
+
+~/.ssh/config
+Host server  →  ssh-server, user alice, CertificateFile ~/.ssh/id_ed25519-cert.pub`}]},
+ {qn:'ssh-client opens the connection. Everything here is plain text, before encryption starts.',q:[
+  {h:'Version banner',d:'ssh-client → ssh-server',b:`SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4+dhi3\\r\\n`},
+  {h:'SSH_MSG_KEXINIT (type 20)',d:'ssh-client → ssh-server',b:`cookie                      16 random bytes
+kex_algorithms              mlkem768x25519-sha256, …
+server_host_key_algorithms  ssh-ed25519-cert-v01@openssh.com, ecdsa-sha2-nistp256-cert-v01@openssh.com, …
+                            cert types first because known_hosts has @cert-authority
+ciphers                     chacha20-poly1305@openssh.com, …`},
+  {h:'SSH_MSG_KEX_ECDH_INIT (type 30)',d:'ssh-client → ssh-server',b:`Q_C   client's one-time key share:
+      ML-KEM-768 public key (1184 bytes) + X25519 point (32 bytes)`}],
+  rn:'ssh-server answers with its own banner and KEXINIT, then the reply that carries its host certificate.',r:[
+  {h:'Version banner + SSH_MSG_KEXINIT (type 20)',d:'ssh-server → ssh-client',b:`SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4+dhi3\\r\\n
+server_host_key_algorithms  ssh-ed25519, ssh-ed25519-cert-v01@openssh.com
+
+agreed                      kex mlkem768x25519-sha256
+                            host key ssh-ed25519-cert-v01@openssh.com
+                            cipher chacha20-poly1305@openssh.com`},
+  {h:'SSH_MSG_KEX_ECDH_REPLY (type 31)',d:'ssh-server → ssh-client',b:`K_S        the host certificate blob
+           ssh-ed25519-cert-v01@openssh.com · ID "ssh-server" · serial 0
+           CA SHA256:OFxM3ir2Os8U2lzbuGFOAiYLZ+SMZ2mJM8/FxZuPqLU
+Q_S        server's key share: ML-KEM-768 ciphertext (1088 bytes) + X25519 point (32 bytes)
+signature  ssh-ed25519, 64 bytes, made with the host PRIVATE key over H
+
+H = SHA-256(V_C ‖ V_S ‖ both KEXINITs ‖ K_S ‖ Q_C ‖ Q_S ‖ shared secret)
+H also becomes the session ID, which the client signs in step 12.`},
+  {h:'SSH_MSG_NEWKEYS (type 21)',d:'both ways',b:`empty. Every packet after this one is encrypted with chacha20-poly1305.`}]},
+ {qn:'Nothing is sent. The client checks the certificate it got in step 8 against its own files.',q:[{h:'Inputs the client compares',d:'ssh-client',b:`from packet 31     principals  ssh-server, 192.168.123.11, localhost
+                   valid       2026-12-27T21:32 → 2027-12-26T21:33
+                   signed by   SHA256:OFxM3ir2…
+from known_hosts   @cert-authority ssh-server,192.168.123.11 … host_ca@ca
+                   = SHA256:OFxM3ir2…, the same key, so the signature is checked with it
+name dialled       ssh-server`}],
+  rn:'The verdict, as ssh -v prints it.',r:[{h:'Result',d:'ssh -v on ssh-client',b:`Server host certificate: ssh-ed25519-cert-v01@openssh.com SHA256:TpE+MCIP…,
+  serial 0 ID "ssh-server" CA ssh-ed25519 SHA256:OFxM3ir2…
+Host 'ssh-server' is known and matches the ED25519-CERT host certificate.
+
+No prompt, even with StrictHostKeyChecking yes.`}]},
+ {qn:ENC,q:[
+  {h:'SSH_MSG_SERVICE_REQUEST (type 5)',d:'ssh-client → ssh-server',b:`service          "ssh-userauth"`},
+  {h:'SSH_MSG_USERAUTH_REQUEST (type 50), method none',d:'ssh-client → ssh-server',b:`user name        "alice"
+service          "ssh-connection"
+method           "none"             asks which methods are allowed`},
+  {h:'SSH_MSG_USERAUTH_REQUEST (type 50), a query',d:'ssh-client → ssh-server',b:`user name        "alice"
+service          "ssh-connection"
+method           "publickey"
+has signature    FALSE              asks "would you accept this?" before signing
+algorithm        "ssh-ed25519-cert-v01@openssh.com"
+${CERTNOTE}`}],
+  rn:ENC,r:[
+  {h:'SSH_MSG_SERVICE_ACCEPT (type 6)',d:'ssh-server → ssh-client',b:`service          "ssh-userauth"`},
+  {h:'SSH_MSG_USERAUTH_FAILURE (type 51)',d:'ssh-server → ssh-client',b:`methods that can continue   publickey
+partial success             FALSE
+(the answer to method "none": passwords are off)`},
+  {h:'SSH_MSG_USERAUTH_PK_OK (type 60)',d:'ssh-server → ssh-client',b:`algorithm        "ssh-ed25519-cert-v01@openssh.com"
+key blob         the certificate, echoed back
+meaning          "yes, now prove you hold the key". The checks in step 11 passed.`}]},
+ {qn:'Nothing new is sent. sshd checks the certificate from the step 10 query against its own files.',q:[{h:'Inputs sshd compares',d:'ssh-server',b:`cert signature key   SHA256:0Znibsb5…   vs /etc/ssh/user_ca.pub
+cert type            1 (user)
+valid                2026-12-27T21:32:00 → 2026-12-28T05:33:34
+principals           alice              vs /etc/ssh/auth_principals/alice: "alice"
+serial 1798407214    vs /etc/ssh/revoked_keys
+critical options     none`}],
+  rn:'The verdict, in /var/log/auth.log.',r:[{h:'Result',d:'/var/log/auth.log',b:`Accepted certificate ID "alice@ssh-client" (serial 1798407214)
+  signed by ED25519 CA SHA256:0Znibsb5uiI3NWxfNCSuXsQQSs7HzbF+XHhf6cw7SbI via /etc/ssh/user_ca.pub
+
+if a check fails, the client still only sees "Permission denied (publickey)",
+and the log says why, e.g.  Certificate invalid: expired`}]},
+ {qn:ENC,q:[
+  {h:'SSH_MSG_USERAUTH_REQUEST (type 50), signed',d:'ssh-client → ssh-server',b:`user name        "alice"
+service          "ssh-connection"
+method           "publickey-hostbound-v00@openssh.com"
+has signature    TRUE
+algorithm        "ssh-ed25519-cert-v01@openssh.com"
+${CERTNOTE}
+server host key  ssh-server's host key, which ties this login to this one server
+signature        ssh-ed25519, 64 bytes, made with ~/.ssh/id_ed25519 over:
+                 session ID (H from step 8, 32 bytes) ‖ every field above`},
+  {h:'Then the session',d:'ssh-client → ssh-server',b:`SSH_MSG_CHANNEL_OPEN (90)     "session"
+SSH_MSG_CHANNEL_REQUEST (98)  "exec"  "echo hello from $(uname -n) as $(whoami)"`}],
+  rn:ENC,r:[
+  {h:'SSH_MSG_USERAUTH_SUCCESS (type 52)',d:'ssh-server → ssh-client',b:`empty: alice is logged in`},
+  {h:'The session',d:'ssh-server → ssh-client',b:`SSH_MSG_CHANNEL_OPEN_CONFIRMATION (91)
+SSH_MSG_CHANNEL_SUCCESS (99)      exec accepted
+SSH_MSG_CHANNEL_DATA (94)         "hello from ssh-server as alice\\n"
+SSH_MSG_CHANNEL_REQUEST (98)      "exit-status" 0
+SSH_MSG_CHANNEL_EOF (96), SSH_MSG_CHANNEL_CLOSE (97)`}]},
+ {qn:'The new revocation list goes to the server.',q:[{h:'File copy (scp)',d:'the ca VM → ssh-server',b:`/etc/ssh/revoked_keys, binary KRL, 121 bytes
+magic            "SSHKRL\\n\\0"
+format version   1
+section 1        certificates
+  CA key         user_ca (ssh-ed25519, SHA256:0Znibsb5…)
+  0x20           serial list: 1798407214`}],
+  rn:'sshd reads the file on every login, so no restart is needed. The next login fails.',r:[{h:'Result',d:'ssh-client',b:`$ ssh-keygen -Q -f revoked_keys id_ed25519-cert.pub
+id_ed25519-cert.pub (agent@ssh-client): REVOKED
+
+$ ssh server
+alice@ssh-server: Permission denied (publickey).`}]}
+];
+const N=S.length,stage=$('#stage'),tok=$('#tok'),trail=$('#trail');
+$('#steps').innerHTML=S.map((s,i)=>`<li><button data-i="${i}">${i+1}. ${esc(s.t)}</button></li>`).join('');
+let cur=0,gen=0,auto=!reduce,timer;
+const center=id=>{const a=stage.getBoundingClientRect(),r=$('#a-'+id).getBoundingClientRect();return[r.left-a.left+r.width/2,r.top-a.top+r.height/2]};
+function inv(n){for(const k in INV){const items=INV[k].filter(x=>x[0]<=n);
+ $('#i-'+k).innerHTML=items.length?items.map(([s,l,c])=>`<li class="${c||''}${s===n&&n>0?' new':''}">${esc(l)}</li>`).join(''):'<li class="empty">nothing yet</li>';}}
+async function hops(i,g){
+ for(const [j,[f,t,l,k]] of (S[i].hops||[]).entries()){
+  if(g!==gen)return;
+  const [x1,y1]=center(f),[x2,y2]=center(t);
+  trail.setAttribute('x1',x1);trail.setAttribute('y1',y1);trail.setAttribute('x2',x2);trail.setAttribute('y2',y2);
+  trail.setAttribute('class',k);trail.style.display='';
+  tok.textContent=l;tok.className='tok '+k;tok.hidden=false;
+  const side=j===0?'q':'r';
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('live',b.dataset.t===side));
+  document.querySelectorAll('#p-q .msg,#p-r .msg').forEach(e=>e.classList.toggle('live',e.parentNode.id===side+'-m'));
+  const w=tok.offsetWidth,h=tok.offsetHeight;
+  const a=tok.animate([{transform:`translate(${x1-w/2}px,${y1-h/2}px)`},{transform:`translate(${x2-w/2}px,${y2-h/2}px)`}],{duration:reduce?1:1500,easing:'cubic-bezier(.55,0,.3,1)',fill:'forwards'});
+  try{await a.finished}catch(e){return}
+  if(!reduce)await new Promise(r=>setTimeout(r,600));
+ }
+}
+function show(i){
+ cur=(i+N)%N;gen++;clearTimeout(timer);const g=gen,s=S[cur];
+ tok.getAnimations().forEach(a=>a.cancel());tok.hidden=true;trail.style.display='none';
+ document.querySelectorAll('#steps button').forEach(b=>{if(+b.dataset.i===cur)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current')});
+ ['pc','srv','cli'].forEach(k=>$('#a-'+k).classList.toggle('on',s.act.includes(k)));
+ inv(cur+1);
+ $('#c-n').textContent=`Step ${cur+1} of ${N}`;$('#c-t').textContent=s.t;$('#c-p').innerHTML=s.p;
+ $('#c-ck').innerHTML=(s.ck||[]).map((c,j)=>`<li style="animation-delay:${.3+j*.45}s">${esc(c)}</li>`).join('');
+ const ms=M[cur],card=m=>`<div class="msg"><div class="mh"><b class="mn">${esc(m.h)}${tipFor(m)}</b><span>${esc(m.d)}</span></div><pre><code>${esc(m.b)}</code></pre></div>`;
+ $('#q-note').textContent=ms.qn;$('#q-m').innerHTML=ms.q.map(card).join('');
+ $('#r-note').textContent=ms.rn;$('#r-m').innerHTML=ms.r.map(card).join('');
+ document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('live'));
+ $('#c-w').textContent='Runs on / shows up in: '+s.w;$('#c-cmd code').textContent=s.cmd;
+ hops(cur,g).then(()=>{if(auto&&g===gen)timer=setTimeout(()=>show(cur+1),s.ck?5200:4200)});
+}
+const playIcon=v=>{const b=$('#play'),l=v?'Pause':'Play';b.setAttribute('aria-label',l);b.title=l;$('#play-i').setAttribute('d',v?'M8 5v14M16 5v14':'M7 4.5v15l12-7.5z')};
+const setAuto=v=>{auto=v;playIcon(v);if(v)show(cur+1);else clearTimeout(timer)};
+$('#play').onclick=()=>setAuto(!auto);
+$('#prev').onclick=()=>{setAuto(false);show(cur-1)};
+$('#next').onclick=()=>{setAuto(false);show(cur+1)};
+$('#steps').onclick=e=>{const b=e.target.closest('button');if(b){setAuto(false);show(+b.dataset.i)}};
+addEventListener('keydown',e=>{if(e.target.closest('input,textarea'))return;const r=$('#flow').getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)return;
+ if(e.key==='ArrowRight'){setAuto(false);show(cur+1)}if(e.key==='ArrowLeft'){setAuto(false);show(cur-1)}});
+const stageObs=new ResizeObserver(()=>{tok.hidden=true;trail.style.display='none'});stageObs.observe(stage);
+let tab='e';
+const setTab=t=>{tab=t;document.querySelectorAll('.tabs button').forEach(b=>{const on=b.dataset.t===t;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;$('#p-'+b.dataset.t).hidden=!on})};
+$('.tabs').onclick=e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)};
+$('.tabs').onkeydown=e=>{const o=['q','r','e'],i=o.indexOf(tab);if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();const n=o[(i+(e.key==='ArrowRight'?1:2))%3];setTab(n);$('#t-'+n).focus()}};
+setTab('e');
+playIcon(auto);
+show(0);
+
+
+/* ---------------- basics ---------------- */
+const LAY=[
+ ['Transport','Agree on algorithms, prove the server\'s identity, create the encryption keys. Types 1–49.',['banner','20 KEXINIT','30 KEX_ECDH_INIT','31 KEX_ECDH_REPLY','21 NEWKEYS','7 EXT_INFO']],
+ ['User authentication','Prove who the user is, inside the encrypted tunnel. Types 50–79.',['5 SERVICE_REQUEST','6 SERVICE_ACCEPT','50 USERAUTH_REQUEST','51 USERAUTH_FAILURE','60 USERAUTH_PK_OK','52 USERAUTH_SUCCESS']],
+ ['Connection','Open channels inside the tunnel: a shell, a command, a port forward. Types 80–127.',['90 CHANNEL_OPEN','91 OPEN_CONFIRMATION','98 CHANNEL_REQUEST','99 CHANNEL_SUCCESS','94 CHANNEL_DATA','96 EOF','97 CLOSE']]
+];
+$('#layers').innerHTML=LAY.map(([h,p,c])=>`<div class="layer"><div><h4>${esc(h)}</h4><p>${esc(p)}</p></div><div class="chips">${c.map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`).join('');
+$('#msgrows').innerHTML=MT.map(r=>`<tr><td class="t">${esc(r[0])}</td><td><code>${esc(r[1])}</code></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+const GL=[
+ ['Key exchange (kex)','Both sides combine one-time values so they end up with the same secret without ever sending it. The encryption keys come from that secret.'],
+ ['mlkem768x25519-sha256','The key exchange used here. It combines ML-KEM-768 (resistant to quantum computers) with classic X25519, so breaking it needs both to fall.'],
+ ['Exchange hash H / session ID','A SHA-256 hash of everything in the key exchange. The server signs it to prove its identity, and the client signs it again to log in, so neither signature can be replayed on another connection.'],
+ ['Host key','The server\'s own key pair, made when sshd was installed. A host certificate is that public key signed by the host CA.'],
+ ['User key','The person\'s key pair, here ~/.ssh/id_ed25519. A user certificate is that public key signed by the user CA.'],
+ ['chacha20-poly1305','The cipher that encrypts packets after NEWKEYS. Poly1305 produces the tag that detects tampering.'],
+ ['Principal','A name a certificate is valid for: a username on a user cert, a hostname on a host cert.'],
+ ['publickey-hostbound-v00','OpenSSH\'s version of publickey login. It adds the server\'s host key to what the client signs, so a login meant for one server can\'t be forwarded to another.'],
+ ['KRL','Key revocation list: a compact file of revoked keys or cert serials that sshd checks on every login.']
+];
+$('#gloss').innerHTML=GL.map(([t,d])=>`<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('');
+
+/* ---------------- anatomy ---------------- */
+const CERT='AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIFjq/SBhSxrlIYNbZn82RQL6y1xdpTaXHhKMmkSRQ25MAAAAIJFA39TYmY8uJ6tgODe8wJd+Ry7jwQmN3JZ9KIWd9CoyAAAAAGsxhC4AAAABAAAAEGFsaWNlQHNzaC1jbGllbnQAAAAJAAAABWFsaWNlAAAAAGsxg9AAAAAAazH0rgAAAAAAAABGAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJjAAAAAAAAAAAAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIGtwVfBeqBN7lsoDrzPxlD9IeOkP5o1iVQ+x7AWfUpuTAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBnspXj/fHbp7QggB5N9chk0FNvM/dAqi11k5TUob/8n/XI4M7AiXcrAFb2OUJMtgLKmULliw2YcCp1smIfWpsN';
+const B=Uint8Array.from(atob(CERT),c=>c.charCodeAt(0)),td=new TextDecoder();
+let o=0;const F=[];
+const u32=()=>{const v=B[o]*16777216+(B[o+1]<<16)+(B[o+2]<<8)+B[o+3];o+=4;return v};
+const u64=()=>{let v=0n;for(let k=0;k<8;k++)v=(v<<8n)|BigInt(B[o++]);return v};
+const str=()=>{const n=u32(),v=B.slice(o,o+n);o+=n;return v};
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+const strs=b=>{const out=[];let p=0;while(p<b.length){const n=b[p]*16777216+(b[p+1]<<16)+(b[p+2]<<8)+b[p+3];p+=4;out.push(b.slice(p,p+n));p+=n}return out};
+const pairs=b=>{const x=strs(b),out=[];for(let k=0;k<x.length;k+=2)out.push(td.decode(x[k])+(x[k+1]&&x[k+1].length?'='+td.decode(strs(x[k+1])[0]||new Uint8Array()):''));return out};
+const when=v=>`${v} = ${new Date(Number(v)*1000).toISOString().replace('.000Z',' UTC')}`;
+const fld=(n,fn,m)=>{const s=o,v=fn();F.push({n,s,e:o,v,m})};
+fld('Key type',()=>td.decode(str()),'Names the format: an Ed25519 key wrapped as an OpenSSH v01 certificate. The same string starts the .pub file. An RSA cert would say ssh-rsa-cert-v01@openssh.com.');
+fld('Nonce',()=>hex(str()),'32 random bytes chosen by the CA at signing time. They make the signed data unpredictable, which protects against hash-collision attacks on the signature. They have no other meaning.');
+fld('Public key',()=>hex(str()),'The user\'s actual Ed25519 public key, the same 32 bytes as in id_ed25519.pub (fingerprint SHA256:AKvIr37l…). In step 12 the server checks the client\'s signature against this.');
+fld('Serial',()=>u64().toString(),'A 64-bit number set with -z. Here it is the Unix time of signing. It appears in sshd logs and lets a KRL revoke certs by serial or serial range.');
+fld('Type',()=>{const t=u32();return t+(t===1?' = user certificate':' = host certificate')},'1 means user, 2 means host. sshd refuses a host cert offered as a login credential, and ssh refuses a user cert presented by a server. -h on ssh-keygen sets 2.');
+fld('Key ID',()=>td.decode(str()),'Free text set with -I. sshd logs it on every login ("Accepted certificate ID …"), so it should say who or what this is. It grants nothing.');
+fld('Valid principals',()=>strs(str()).map(x=>td.decode(x)).join(', ')||'(empty = any!)','Who this cert may act as. For a user cert these are names checked against AuthorizedPrincipalsFile, or the login name if there\'s no such file. For a host cert they are hostnames. An empty list means any principal, so always set -n.');
+fld('Valid after',()=>when(u64()),'Start of the validity window, in Unix seconds. ssh-keygen backdated it slightly (signed at 21:33:34, valid from 21:32:00) to absorb clock skew between machines.');
+fld('Valid before',()=>when(u64()),'End of the window: -V +8h after signing. After this the cert is dead without anyone doing anything. Short lifetimes are the main reason to use certificates.');
+fld('Critical options',()=>pairs(str()).join(', ')||'(none)','Restrictions the server must enforce, such as force-command, source-address or verify-required. If a server doesn\'t understand one, it must reject the cert. This one has none.');
+fld('Extensions',()=>pairs(str()).join(', '),'Permissions that are granted. The defaults also include permit-X11-forwarding and permit-agent-forwarding, but -O no-x11-forwarding and -O no-agent-forwarding removed them. A server ignores extensions it doesn\'t know.');
+fld('Reserved',()=>{str();return '(empty)'},'Reserved for future use. Always an empty string, so just 4 zero length bytes.');
+fld('Signature key',()=>{const x=strs(str());return td.decode(x[0])+' '+hex(x[1])},'The public key of the CA that signed this: user_ca.pub (SHA256:0Znibsb5…). sshd compares it with TrustedUserCAKeys before it even checks the signature.');
+fld('Signature',()=>{const x=strs(str());return td.decode(x[0])+' '+hex(x[1])},'The CA\'s 64-byte Ed25519 signature over every byte before this field. Change one bit anywhere above, such as a principal or the expiry, and verification fails.');
+const fileText='ssh-ed25519-cert-v01@openssh.com '+CERT+' agent@ssh-client';
+$('#total').textContent=`byte ${B.length}`;
+$('#bar').innerHTML=F.map((f,i)=>`<button class="c${i%4}" data-f="${i}" style="flex-grow:${f.e-f.s}" title="${esc(f.n)}: ${f.e-f.s} bytes" aria-label="${esc(f.n)}, ${f.e-f.s} bytes">${f.e-f.s>=30?esc(f.n):''}</button>`).join('');
+const owner=new Array(B.length);F.forEach((f,i)=>{for(let k=f.s;k<f.e;k++)owner[k]=i});
+let d='';for(let k=0;k<B.length;k++){if(k%16===0)d+=(k?'\n':'')+`<span class="off">${k.toString(16).padStart(4,'0')}</span>  `;d+=`<span data-f="${owner[k]}">${B[k].toString(16).padStart(2,'0')}</span> `}
+$('#dump').innerHTML=d;
+const L=[['Type: ssh-ed25519-cert-v01@openssh.com user certificate',4],['Public key: ED25519-CERT SHA256:AKvIr37ln6myLcR/h1NB2jYm8Q8CyLDwL1RPwbYazFg',2],['Signing CA: ED25519 SHA256:0Znibsb5uiI3NWxfNCSuXsQQSs7HzbF+XHhf6cw7SbI (using ssh-ed25519)',12],['Key ID: "alice@ssh-client"',5],['Serial: 1798407214',3],['Valid: from 2026-12-27T21:32:00 to 2026-12-28T05:33:34',8],['Principals:',6],['        alice',6],['Critical Options: (none)',9],['Extensions:',10],['        permit-port-forwarding',10],['        permit-pty',10],['        permit-user-rc',10]];
+$('#lview').innerHTML=L.map(([t,f])=>`<button data-f="${f}">${esc(t)}</button>`).join('');
+$('#ftext').textContent=fileText;
+let sel=0,tour=!reduce,tt;
+function pick(i){sel=i;const f=F[i],bytes=B.slice(f.s,f.e);
+ $('#f-meta').textContent=`bytes ${f.s}–${f.e-1} · ${f.e-f.s} bytes · field ${i+1} of ${F.length}`;
+ $('#f-name').textContent=f.n;$('#f-val').textContent=f.v;$('#f-hex').textContent=hex(bytes).replace(/(..)/g,'$1 ').trim();$('#f-m').textContent=f.m;
+ document.querySelectorAll('#bar button').forEach(b=>b.classList.toggle('sel',+b.dataset.f===i));
+ document.querySelectorAll('#dump span[data-f]').forEach(s=>s.classList.toggle('on',+s.dataset.f===i));
+ document.querySelectorAll('#lview button').forEach(b=>b.classList.toggle('on',+b.dataset.f===i));
+}
+const stopTour=()=>{tour=false;clearInterval(tt)};
+for(const id of['#bar','#dump','#lview'])$(id).addEventListener('click',e=>{const t=e.target.closest('[data-f]');if(t){stopTour();pick(+t.dataset.f)}});
+pick(0);
+if(tour)tt=setInterval(()=>pick((sel+1)%F.length),2600);
+
+/* ---------------- checks ---------------- */
+const CC=[['Signature','made by a key listed with @cert-authority for this host pattern'],['Type','host (2), not user'],['Principals','include the exact name dialled: ssh-server'],['Validity','now is between valid after and valid before'],['Revocation','neither the cert nor the CA is marked @revoked in known_hosts']];
+const SC=[['Signature key','is in TrustedUserCAKeys, and the signature verifies'],['Type','user (1), not host'],['Validity','now is inside the 8-hour window'],['Principals','one of them (alice) is listed in auth_principals/alice'],['Revocation','key, serial and key ID are not in RevokedKeys (KRL)'],['Critical options','all understood and satisfied (force-command, source-address…)'],['Possession','client\'s signature over the session ID verifies against the key in the cert']];
+const ck=a=>a.map(([h,t],i)=>`<li><b>${i+1}</b><span>${esc(h)}<em>${esc(t)}</em></span></li>`).join('');
+$('#ck-c').innerHTML=ck(CC);$('#ck-s').innerHTML=ck(SC);
+const VS=[['','Plain keys','Certificates'],['Server trusts users','A line per user, per server, in authorized_keys','One TrustedUserCAKeys line on every server'],['Client trusts hosts','Fingerprint prompt the first time (TOFU), then one known_hosts line per host','One @cert-authority line covers every host'],['Access ends','When someone finds and deletes the key line on every server','Automatically at valid before, or through the KRL'],['Audit trail','Key fingerprint only','Key ID and serial in every log line']];
+$('#vs').innerHTML=VS.map(r=>`<div>${r.map((c,i)=>`<span${i===2&&c?' style="font-weight:600"':''}>${esc(c)}</span>`).join('')}</div>`).join('');
+
+/* ---------------- lab ---------------- */
+const LAB=[
+ {k:'./init.sh',h:'Create the three VMs on one network',p:'<code>init.sh</code> builds the plan in <code>lab.yml</code>: the CA VM <code>ca</code> and the two others, all on the <code>labnet</code> NAT network with fixed IPs. Each boots a Debian cloud image; console login is <code>debian</code> / <code>lab</code>.',
+  cmd:`cd vms-kcli
+./init.sh
+# one-time: let the lab bridge through the firewall
+sudo ufw allow in on labnet && sudo ufw route allow in on labnet && sudo ufw reload`,
+  out:`Network labnet deployed
+ca         deployed on local
+ssh-server deployed on local
+ssh-client deployed on local
+| Name       | Status | Ip             |
+| ca         | up     | 192.168.123.10 |
+| ssh-server | up     | 192.168.123.11 |
+| ssh-client | up     | 192.168.123.12 |`},
+ {k:'prepare ssh-server',h:'Install sshd and add user alice',p:'On ssh-server, install OpenSSH and create the login account. The password is locked, so a certificate is the only way in.',
+  cmd:`kcli ssh ssh-server
+sudo apt-get install -y openssh-server
+sudo useradd -m -s /bin/bash alice && sudo passwd -l alice`,
+  out:`OpenSSH_10.0p2 Debian-7+deb13u4+dhi3, OpenSSL 3.5.10 1 Dec 2026`},
+ {k:'make the CAs',h:'Make the two CAs on the ca VM',p:'Ed25519 key pairs in <code>~/ca/</code> on the <code>ca</code> VM. Their private halves never leave this VM. These fingerprints come back in every later output.',
+  cmd:`kcli ssh ca
+mkdir -p ~/ca && cd ~/ca
+ssh-keygen -t ed25519 -N '' -C host_ca@ca -f host_ca
+ssh-keygen -t ed25519 -N '' -C user_ca@ca -f user_ca`,
+  out:`256 SHA256:OFxM3ir2Os8U2lzbuGFOAiYLZ+SMZ2mJM8/FxZuPqLU host_ca@ca (ED25519)
+256 SHA256:0Znibsb5uiI3NWxfNCSuXsQQSs7HzbF+XHhf6cw7SbI user_ca@ca (ED25519)`},
+ {k:'sign the host key',h:'Sign the server\'s host key on the ca VM',p:'From the ca VM, pull the public host key over scp, sign it with <code>host_ca</code>, and push the cert and <code>user_ca.pub</code> to <code>/tmp/</code> on ssh-server. Connect as <code>debian</code>: alice has a locked password and no keys yet, so <code>alice@ssh-server</code> can\'t log in at this point.',
+  cmd:`# on ca:
+cd ~/ca
+scp debian@ssh-server:/etc/ssh/ssh_host_ed25519_key.pub .
+ssh-keygen -s ~/ca/host_ca -h -I ssh-server \\
+  -n ssh-server,192.168.123.11,localhost -V +52w ssh_host_ed25519_key.pub
+ssh-keygen -L -f ssh_host_ed25519_key-cert.pub
+scp ssh_host_ed25519_key-cert.pub ~/ca/user_ca.pub debian@ssh-server:/tmp/`,
+  out:`        Type: ssh-ed25519-cert-v01@openssh.com host certificate
+        Public key: ED25519-CERT SHA256:TpE+MCIPLBOYFJ/UkZeBirmRiGbZrky1JZtymUbWXnA
+        Signing CA: ED25519 SHA256:OFxM3ir2Os8U2lzbuGFOAiYLZ+SMZ2mJM8/FxZuPqLU
+        Key ID: "ssh-server"
+        Serial: 0
+        Valid: from 2026-12-27T21:32:00 to 2027-12-26T21:33:30
+        Principals:
+                ssh-server
+                192.168.123.11
+                localhost
+        Critical Options: (none)
+        Extensions: (none)`,
+},
+ {k:'configure ssh-server',h:'Install the cert, principals and KRL, then restart sshd',p:'On ssh-server, as root. Move the two files from <code>/tmp/</code> into <code>/etc/ssh/</code>, create <code>auth_principals/alice</code> (nothing makes it for you), an empty KRL (if <code>RevokedKeys</code> points to a missing file, sshd refuses every cert), and the drop-in. <code>sshd -t</code> checks the config before the restart. Password and <code>authorized_keys</code> logins still work for now, so <code>kcli ssh</code> keeps working while you test.',
+  cmd:`kcli ssh ssh-server          # or: kcli console -s ssh-server (debian / lab)
+sudo -i
+# the login account, if not created yet
+id alice || { useradd -m -s /bin/bash alice && passwd -l alice; }
+# 1. cert + user CA into /etc/ssh, root-owned
+install -o root -g root -m 644 /tmp/ssh_host_ed25519_key-cert.pub /etc/ssh/
+install -o root -g root -m 644 /tmp/user_ca.pub /etc/ssh/
+rm /tmp/ssh_host_ed25519_key-cert.pub /tmp/user_ca.pub
+# 2. principals: account alice accepts certs naming principal "alice"
+mkdir -p /etc/ssh/auth_principals
+echo alice > /etc/ssh/auth_principals/alice
+chmod 755 /etc/ssh/auth_principals
+chmod 644 /etc/ssh/auth_principals/alice   # not writable by others, or sshd ignores it
+# 3. empty revocation list
+ssh-keygen -k -f /etc/ssh/revoked_keys
+# 4. the drop-in (file below), then check and restart
+cat > /etc/ssh/sshd_config.d/10-certs.conf <<'EOF'
+HostKey                  /etc/ssh/ssh_host_ed25519_key
+HostCertificate          /etc/ssh/ssh_host_ed25519_key-cert.pub
+TrustedUserCAKeys        /etc/ssh/user_ca.pub
+AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+RevokedKeys              /etc/ssh/revoked_keys
+LogLevel                 VERBOSE
+EOF
+sshd -t && systemctl restart ssh
+sshd -T | grep -iE 'hostcertificate|trustedusercakeys|authorizedprincipalsfile|revokedkeys'`,
+  out:`hostcertificate /etc/ssh/ssh_host_ed25519_key-cert.pub
+trustedusercakeys /etc/ssh/user_ca.pub
+authorizedprincipalsfile /etc/ssh/auth_principals/%u
+revokedkeys /etc/ssh/revoked_keys`,
+  file:['/etc/ssh/sshd_config.d/10-certs.conf',`HostKey                  /etc/ssh/ssh_host_ed25519_key
+HostCertificate          /etc/ssh/ssh_host_ed25519_key-cert.pub
+TrustedUserCAKeys        /etc/ssh/user_ca.pub
+AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+RevokedKeys              /etc/ssh/revoked_keys
+LogLevel                 VERBOSE`]},
+ {k:'sign the user key',h:'Make the user key in the client, sign it, trust the host CA',p:'The key pair is created inside ssh-client. Only the .pub travels to the ca VM to be signed. The signed cert goes back next to the private key, where ssh finds it as <code>id_ed25519-cert.pub</code>.',
+  cmd:`# on ssh-client:
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519
+# on ca:
+scp agent@ssh-client:/home/agent/.ssh/id_ed25519.pub .
+ssh-keygen -s ~/ca/user_ca -I alice@ssh-client -n alice -V +8h \\
+  -O no-x11-forwarding -O no-agent-forwarding -z $(date +%s) id_ed25519.pub
+scp id_ed25519-cert.pub agent@ssh-client:/home/agent/.ssh/
+scp ~/ca/host_ca.pub agent@ssh-client:/tmp/`,
+  out:`        Type: ssh-ed25519-cert-v01@openssh.com user certificate
+        Key ID: "alice@ssh-client"
+        Serial: 1798407214
+        Valid: from 2026-12-27T21:32:00 to 2026-12-28T05:33:34
+        Principals:
+                alice
+        Extensions:
+                permit-port-forwarding
+                permit-pty
+                permit-user-rc`,
+  file:['~/.ssh/known_hosts and ~/.ssh/config on ssh-client',`@cert-authority ssh-server,192.168.123.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+mkoQNrS+2l9j1h7dyxkQDcZHZtDgOgKEZ/A2KljSb host_ca@ca
+
+Host server
+  HostName              ssh-server
+  User                  alice
+  IdentityFile          ~/.ssh/id_ed25519
+  CertificateFile       ~/.ssh/id_ed25519-cert.pub
+  IdentitiesOnly        yes
+  StrictHostKeyChecking yes`]},
+ {k:'log in',h:'Log in with certificates only',p:'These are the <code>ssh -v</code> lines that matter, followed by the server log. The host is trusted through its cert. The user is accepted through theirs. Nothing about either key was set up in advance.',
+  cmd:`# on ssh-client:
+ssh -v server 'echo hello from $(uname -n) as $(whoami)'`,
+  out:`<span class="p">Server host certificate:</span> ssh-ed25519-cert-v01@openssh.com SHA256:TpE+MCIP…, serial 0 ID "ssh-server" CA ssh-ed25519 SHA256:OFxM3ir2… valid from 2026-12-27T21:32:00 to 2027-12-26T21:33:30
+Host 'ssh-server' <span class="p">is known and matches the ED25519-CERT host certificate.</span>
+Offering public key: /home/agent/.ssh/id_ed25519-cert.pub ED25519-CERT SHA256:AKvIr37l… explicit
+<span class="p">Server accepts key:</span> /home/agent/.ssh/id_ed25519-cert.pub ED25519-CERT SHA256:AKvIr37l… explicit
+Authenticated to ssh-server (192.168.123.11:22) using "publickey".
+hello from ssh-server as alice
+
+# /var/log/auth.log on ssh-server
+<span class="p">Accepted certificate ID "alice@ssh-client" (serial 1798407214)</span> signed by ED25519 CA SHA256:0Znibsb5… via /etc/ssh/user_ca.pub
+Accepted publickey for alice from 192.168.123.12 port 53321 ssh2: ED25519-CERT SHA256:AKvIr37l… ID alice@ssh-client (serial 1798407214) CA ED25519 SHA256:0Znibsb5…`,html:true},
+ {k:'lock it down (optional)',h:'Make certificates the only way in',p:'Only after the cert login above works. These lines switch off <code>authorized_keys</code> and passwords for every account, including <code>debian</code>, so <code>kcli ssh ssh-server</code> stops working too. <code>kcli console -s ssh-server</code> still gets you in if something goes wrong. <code>prepare-server.sh --strict</code> does the same.',
+  cmd:`# on ssh-server, as root
+cat >> /etc/ssh/sshd_config.d/10-certs.conf <<'EOF'
+AuthorizedKeysFile       none
+PasswordAuthentication   no
+KbdInteractiveAuthentication no
+EOF
+sshd -t && systemctl restart ssh`},
+ {k:'inspect · ssh · delete',h:'Look, use, clean up',p:'Print both certs with <code>ssh-keygen -L</code>, open an interactive shell on ssh-server as alice, or remove all three VMs. The CA keys in <code>~/ca/</code> on the ca VM stay, so you can re-sign under the same CAs.',
+  cmd:`ssh-keygen -L -f /etc/ssh/ssh_host_ed25519_key-cert.pub   # on ssh-server
+ssh-keygen -L -f ~/.ssh/id_ed25519-cert.pub               # on ssh-client
+ssh server                                                # interactive, as alice
+kcli delete plan lab                                      # remove the three VMs`}
+];
+$('#labsteps').innerHTML=LAB.map(s=>`<div class="st"><div><div class="k">${esc(s.k)}</div><h3>${esc(s.h)}</h3><p>${s.p}</p></div><div>
+ <div class="cb"><pre class="cmd"><code>${esc(s.cmd)}</code></pre></div>
+ ${s.out?`<pre class="out" style="margin-top:10px"><code>${s.html?s.out:esc(s.out)}</code></pre>`:''}
+ ${s.file?`<div style="font-size:13px;color:var(--mute);margin:12px 0 4px">${esc(s.file[0])}</div><div class="cb"><pre class="cmd"><code>${esc(s.file[1])}</code></pre></div>`:''}
+</div></div>`).join('');
+const FAILS=[
+ {h:'Revoked',p:'Add the cert to a KRL with <code>ssh-keygen -k</code> and copy it to <code>/etc/ssh/revoked_keys</code>; clearing the KRL re-enables it.',out:`$ ssh-keygen -Q -f revoked_keys id_ed25519-cert.pub
+id_ed25519-cert.pub (agent@ssh-client): REVOKED
+$ ssh server
+alice@ssh-server: Permission denied (publickey).`},
+ {h:'Wrong principal',p:'Same valid cert, but logging in as <code>bob</code>, whose principals file says <code>bob</code>. The cert only names <code>alice</code>.',out:`$ ssh -l bob server
+bob@ssh-server: Permission denied (publickey).
+# auth.log
+Failed publickey for bob … ED25519-CERT … ID alice@ssh-client (serial 1798407214)`},
+ {h:'Expired',p:'The same key signed with <code>-V 20260101:20260102</code>. The signature is perfect, but the window is over.',out:`$ ssh -o CertificateFile=/tmp/expired-cert.pub …
+alice@ssh-server: Permission denied (publickey).
+# auth.log
+Certificate invalid: expired`},
+ {h:'Revoked while logged in',p:'The cert is valid for 8 hours. A session is open, and then the cert is revoked. The open session keeps running, because certs are only checked at login. Only new logins fail. To cut access right away, also end the user\'s sessions on the server.',out:`# session running on ssh-client, printing the time every 2 s
+11:22:22   ← the cert is revoked here
+11:22:24   ← still connected
+# a new login at the same moment
+alice@ssh-server: Permission denied (publickey).
+# auth.log
+Authentication key ED25519-CERT SHA256:AKvIr37l… revoked by file /etc/ssh/revoked_keys
+# on ssh-server: end alice's sessions
+$ pkill -u alice
+# the running session on ssh-client
+Connection to ssh-server closed by remote host.`}
+];
+$('#fails').innerHTML=FAILS.map(f=>`<div class="box"><h3>${esc(f.h)}</h3><p style="font-size:15px">${f.p}</p><pre class="out"><code>${esc(f.out)}</code></pre></div>`).join('');
+const FL=[['-s ca_key','Sign with this CA private key','-s ca/host_ca, -s ca/user_ca'],['-h','Make a host certificate (type 2). Without it you get a user cert','host cert only'],['-I key_id','Key ID string, logged on every use','ssh-server, alice@ssh-client'],['-n a,b,c','Principals: usernames, or hostnames for -h','alice · ssh-server,192.168.123.11,localhost'],['-V from:to','Validity, e.g. +8h, +52w, 20260101:20260102','+8h user, +52w host'],['-z serial','Serial number, used by KRLs and logs','$(date +%s)'],['-O option','Critical option or extension: force-command=, source-address=, no-pty, no-agent-forwarding…','no-x11-forwarding, no-agent-forwarding'],['-L -f cert','Print a certificate in readable form','ssh-keygen -L -f cert'],['-k -f krl','Create or update a key revocation list','ssh-keygen -k -f krl'],['-Q -f krl','Test whether a key or cert is in a KRL','prints REVOKED']];
+$('#flagrows').innerHTML=FL.map(r=>`<tr>${r.map((c,i)=>`<td>${i===0?`<code>${esc(c)}</code>`:esc(c)}</td>`).join('')}</tr>`).join('');
+
+/* copy buttons */
+document.querySelectorAll('.cb').forEach(c=>{const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.type='button';
+ b.onclick=async()=>{try{await navigator.clipboard.writeText(c.querySelector('pre').innerText);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1600)};c.prepend(b)});
+}
+</script>
+</body>
+</html>

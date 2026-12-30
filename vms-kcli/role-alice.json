@@ -1,0 +1,12 @@
+{
+  "key_type": "ca",
+  "allow_user_certificates": true,
+  "allowed_users": "alice",
+  "default_user": "alice",
+  "ttl": "8h",
+  "max_ttl": "24h",
+  "default_extensions": {"permit-pty": ""},
+  "allowed_extensions": "permit-pty,permit-port-forwarding",
+  "key_id_format": "{{role_name}}-{{token_display_name}}",
+  "allowed_critical_options": ""
+}

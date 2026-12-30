@@ -1,0 +1,90 @@
+# lab.yml — SELF-CONTAINED kcli plan: defines its own network AND fixed IPs,
+# so `kcli create plan -f lab.yml lab` reproduces the exact same lab on any machine.
+#
+#   build:    ./init.sh         (or: kcli create plan -f lab.yml lab)
+#   list:     kcli list vm
+#   ssh in:   kcli ssh ca        |   console: kcli console -s ca   (debian / lab)
+#   destroy:  kcli delete plan lab
+#
+# Add a VM = copy a vm block, rename it, give it a new .ip. `cmds` run on first boot.
+
+# --- the lab's own network (created by the plan) ---------------------------
+labnet:
+  type: network
+  cidr: 192.168.123.0/24
+  dhcp: true
+  nat: true
+  domain: labnet          # names come from /etc/hosts (cmds below): fixed IPs get no DHCP lease, so no DNS record
+
+# --- the VMs (fixed IPs on labnet) -----------------------------------------
+ca:
+  type: vm
+  image: debian12
+  memory: 1024
+  numcpus: 1
+  nets:
+    - name: labnet
+      ip: 192.168.123.10
+      mask: 255.255.255.0
+      gateway: 192.168.123.1
+  cmds:
+    - echo "debian:lab" | chpasswd
+    - printf '%s\n' '192.168.123.10 ca ca.labnet' '192.168.123.11 ssh-server ssh-server.labnet' '192.168.123.12 ssh-client ssh-client.labnet' '192.168.123.13 ca-openbao ca-openbao.labnet' >> /etc/hosts
+    - sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+    - systemctl restart ssh || systemctl restart sshd
+
+ssh-server:
+  type: vm
+  image: debian12
+  memory: 1024
+  numcpus: 1
+  nets:
+    - name: labnet
+      ip: 192.168.123.11
+      mask: 255.255.255.0
+      gateway: 192.168.123.1
+  cmds:
+    - echo "debian:lab" | chpasswd
+    - printf '%s\n' '192.168.123.10 ca ca.labnet' '192.168.123.11 ssh-server ssh-server.labnet' '192.168.123.12 ssh-client ssh-client.labnet' '192.168.123.13 ca-openbao ca-openbao.labnet' >> /etc/hosts
+    - sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+    - systemctl restart ssh || systemctl restart sshd
+
+ssh-client:
+  type: vm
+  image: debian12
+  memory: 1024
+  numcpus: 1
+  nets:
+    - name: labnet
+      ip: 192.168.123.12
+      mask: 255.255.255.0
+      gateway: 192.168.123.1
+  cmds:
+    - echo "debian:lab" | chpasswd
+    - printf '%s\n' '192.168.123.10 ca ca.labnet' '192.168.123.11 ssh-server ssh-server.labnet' '192.168.123.12 ssh-client ssh-client.labnet' '192.168.123.13 ca-openbao ca-openbao.labnet' >> /etc/hosts
+    - sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+    - systemctl restart ssh || systemctl restart sshd
+
+# OpenBao as the CA (see ../openbao.html → Hands-on). Same base as `ca`, plus
+# OpenBao installed + started at first boot by openbao/install-openbao.sh.
+# UI: https://ca-openbao:8200/ui   (left uninitialised: the tutorial starts there)
+ca-openbao:
+  type: vm
+  image: debian12
+  memory: 1024
+  numcpus: 1
+  nets:
+    - name: labnet
+      ip: 192.168.123.13
+      mask: 255.255.255.0
+      gateway: 192.168.123.1
+  cmds:
+    - echo "debian:lab" | chpasswd
+    - printf '%s\n' '192.168.123.10 ca ca.labnet' '192.168.123.11 ssh-server ssh-server.labnet' '192.168.123.12 ssh-client ssh-client.labnet' '192.168.123.13 ca-openbao ca-openbao.labnet' >> /etc/hosts
+    - sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+    - systemctl restart ssh || systemctl restart sshd
+    - bash /root/install-openbao.sh > /var/log/install-openbao.log 2>&1
+  files:                                  # copied as-is (render: false), then run by cmds
+    - path: /root/install-openbao.sh
+      origin: openbao/install-openbao.sh
+      render: false

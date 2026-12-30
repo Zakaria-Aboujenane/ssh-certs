@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSH certificates lab</title>
+<meta name="description" content="Two guides to SSH certificates, and a VM lab to try them in.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--pk:#ff2e7e;
+ --card:light-dark(#ffffff,#0b3343);--line:light-dark(#a9d3e0,#1d5064);--mute:light-dark(#38596a,#9fc6d3)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:clamp(40px,9vw,104px) 20px}
+h1,h2{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;margin:0}
+h1{font-size:clamp(36px,6vw,60px);line-height:1.05}
+h2{font-size:24px;line-height:1.2;margin-bottom:8px}
+p{margin:0;color:var(--mute)}
+.lead{font-size:18px;max-width:60ch;margin:14px 0 32px}
+.guides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-bottom:32px}
+.guides a{display:block;background:var(--card);color:inherit;text-decoration:none;border:2px solid var(--line);border-radius:14px;padding:24px}
+.guides a:hover,.guides a:focus-visible{border-color:var(--pk)}
+a:focus-visible{outline:3px solid var(--pk);outline-offset:3px}
+p a{color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+<h1>SSH certificates lab</h1>
+<p class="lead">Replace <span translate="no">authorized_keys</span> files and host key prompts with certificates. Read the guides in order, then try the setup on your own VMs.</p>
+<div class="guides">
+<a href="ssh-certificates.html"><h2>1. SSH certificates</h2><p>How a certificate authority signs host and user keys, what happens during a login, and a full lab using ssh-keygen.</p></a>
+<a href="openbao.html"><h2>2. OpenBao as your SSH CA</h2><p>Move the CA keys into an audited server that signs only what each person or machine is allowed to use.</p></a>
+</div>
+<p>The VM lab and setup scripts are in <a href="https://github.com/Zakaria-Aboujenane/ssh-certs/tree/main/vms-kcli">vms-kcli on GitHub</a>.</p>
+</main>
+</body>
+</html>
